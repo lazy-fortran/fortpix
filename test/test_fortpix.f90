@@ -64,6 +64,7 @@ program test_fortpix
     call pix_histogram(img, hist)
     call check(all(sum(hist, dim=1) == 1200_int64), 'histogram counts every pixel')
     call check(hist(100, 3) == 1200_int64, 'constant channel in one bin')
+    call check_luma_bins()
     call pix_levels(img, lv, a)
     call check(all(a == img), 'default levels are the identity')
     lv = pix_auto_levels(hist, 0.0)
@@ -153,4 +154,23 @@ contains
             failures = failures + 1
         end if
     end subroutine check
+
+    subroutine check_luma_bins()
+        !! Every pixel of a 256 x 256 colour field lands in the luma bin nint gives.
+        integer(int8), allocatable :: field(:, :, :)
+        integer(int64) :: h(0:255, 4), expected(0:255)
+        integer :: i, j, k
+        allocate(field(3, 256, 256))
+        expected = 0
+        do j = 0, 255
+            do i = 0, 255
+                k = mod(7 * i + 13 * j, 256)
+                field(:, i + 1, j + 1) = to_byte([i, j, k])
+                expected(nint(luma(real(i), real(j), real(k)))) = &
+                    expected(nint(luma(real(i), real(j), real(k)))) + 1
+            end do
+        end do
+        call pix_histogram(field, h)
+        call check(all(h(:, 4) == expected), 'luma bins round to nearest')
+    end subroutine check_luma_bins
 end program test_fortpix
