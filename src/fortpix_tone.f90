@@ -31,8 +31,10 @@ contains
         !! Counts per byte value for R, G, B (columns 1-3) and Rec. 709 luma (4).
         integer(int8), intent(in) :: src(:, :, :)
         integer(int64), intent(out) :: hist(0:255, 4)
-        integer :: x, y, r, g, b
+        integer :: x, y, r, g, b, k
+        real :: l
         hist = 0
+        !$omp parallel do private(x, r, g, b, k, l) reduction(+:hist)
         do y = 1, size(src, 3)
             do x = 1, size(src, 2)
                 r = u8(src(1, x, y))
@@ -41,10 +43,14 @@ contains
                 hist(r, 1) = hist(r, 1) + 1
                 hist(g, 2) = hist(g, 2) + 1
                 hist(b, 3) = hist(b, 3) + 1
-                hist(nint(luma(real(r), real(g), real(b))), 4) = &
-                    hist(nint(luma(real(r), real(g), real(b))), 4) + 1
+                ! nint without its library call: l is in [0, 255], so l - k is exact.
+                l = luma(real(r), real(g), real(b))
+                k = int(l)
+                if (l - real(k) >= 0.5) k = k + 1
+                hist(k, 4) = hist(k, 4) + 1
             end do
         end do
+        !$omp end parallel do
     end subroutine pix_histogram
 
     pure logical function levels_identity(p)
