@@ -1,10 +1,11 @@
 module fortpix_geometry
     !! Crop, quarter turns, flips, free rotation and resampling.
-    use iso_fortran_env, only: int8
+    use iso_fortran_env, only: int8, real64
     use fortpix_base, only: u8, to_byte_real
     implicit none
     private
-    public :: pix_crop, pix_rotate90, pix_flip, pix_rotate, pix_straighten_scale, pix_resize
+    public :: pix_crop, pix_rotate90, pix_flip, pix_rotate, pix_straighten_scale, pix_resize, &
+        pix_warp_quad
 
     real, parameter :: PI = 3.14159265358979
 
@@ -258,4 +259,54 @@ contains
         end do
         !$omp end parallel do
     end subroutine pix_resize
+
+    subroutine pix_warp_quad(src, quad, nw, nh, dst)
+        !! Projective rectification: the quadrilateral quad(:, 1:4) (top-left,
+        !! top-right, bottom-right, bottom-left, pixel coordinates) of src
+        !! becomes the nw x nh rectangle, sampled bicubically.
+        integer(int8), intent(in) :: src(:, :, :)
+        real, intent(in) :: quad(2, 4)
+        integer, intent(in) :: nw, nh
+        integer(int8), allocatable, intent(out) :: dst(:, :, :)
+        real(real64) :: a(8, 9), hm(9), rx(4), ry(4), d, u, v, f, xc, yc
+        real :: val(3)
+        integer :: i, j, k, p, x, y
+        rx = [0d0, real(nw, real64), real(nw, real64), 0d0]
+        ry = [0d0, 0d0, real(nh, real64), real(nh, real64)]
+        ! Homography from the rectangle to the quad: u = (h1 x + h2 y + h3) /
+        ! (h7 x + h8 y + 1), v likewise with h4..h6.
+        do i = 1, 4
+            a(2 * i - 1, :) = [rx(i), ry(i), 1d0, 0d0, 0d0, 0d0, &
+                -rx(i) * quad(1, i), -ry(i) * quad(1, i), real(quad(1, i), real64)]
+            a(2 * i, :) = [0d0, 0d0, 0d0, rx(i), ry(i), 1d0, &
+                -rx(i) * quad(2, i), -ry(i) * quad(2, i), real(quad(2, i), real64)]
+        end do
+        do k = 1, 8
+            p = k - 1 + maxloc(abs(a(k:8, k)), 1)
+            if (p /= k) a([k, p], :) = a([p, k], :)
+            do j = 1, 8
+                if (j == k) cycle
+                f = a(j, k) / a(k, k)
+                a(j, :) = a(j, :) - f * a(k, :)
+            end do
+        end do
+        do k = 1, 8
+            hm(k) = a(k, 9) / a(k, k)
+        end do
+        hm(9) = 1d0
+        allocate(dst(3, max(1, nw), max(1, nh)))
+        !$omp parallel do private(x, xc, yc, d, u, v, val)
+        do y = 1, nh
+            do x = 1, nw
+                xc = x - 0.5d0
+                yc = y - 0.5d0
+                d = hm(7) * xc + hm(8) * yc + hm(9)
+                u = (hm(1) * xc + hm(2) * yc + hm(3)) / d
+                v = (hm(4) * xc + hm(5) * yc + hm(6)) / d
+                call bicubic(src, real(u), real(v), val)
+                dst(:, x, y) = to_byte_real(val)
+            end do
+        end do
+        !$omp end parallel do
+    end subroutine pix_warp_quad
 end module fortpix_geometry
