@@ -6,6 +6,7 @@ module fortpix
     use fortpix_tone
     use fortpix_filter
     use fortpix_select
+    use fortpix_document
     use fortpix_draw
     implicit none
     public
